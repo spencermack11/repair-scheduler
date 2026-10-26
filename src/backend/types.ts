@@ -1,0 +1,49 @@
+import type { CrewCell, CrewJob, Group, ImportedFields, Manager, Person, RepairJob, RouteName, Visit } from '../types'
+
+export interface Data {
+  groups: Group[]
+  people: Person[]
+  managers: Manager[]
+  crewCells: CrewCell[] // the elevator crew grid's week cells (read only, except "Mark Repair week")
+  crewJobs: CrewJob[]
+  repairs: RepairJob[]
+  visits: Visit[]
+  routes: RouteName[]
+}
+
+export type RowEvent =
+  | { table: 'repair_jobs'; type: 'INSERT' | 'UPDATE'; row: RepairJob }
+  | { table: 'repair_visits'; type: 'INSERT' | 'UPDATE'; row: Visit }
+  | { table: 'repair_jobs' | 'repair_visits'; type: 'DELETE'; id: string }
+
+export type RepairPatch = Partial<Omit<RepairJob, 'id'>>
+export type VisitPatch = Partial<Pick<Visit, 'person_id' | 'day' | 'hours' | 'sort' | 'note'>>
+
+export interface ImportSummary { added: number; updated: number; missing: number }
+
+export interface Backend {
+  kind: 'live' | 'demo'
+  load(): Promise<Data>
+  // row = a repair or booked day someone just saved (applied in place); null = something else changed (reload)
+  subscribe(onChange: (e: RowEvent | null) => void): () => void
+  // visits carry their own ids (made in the browser) so undo can put them back exactly
+  addVisits(visits: Visit[]): Promise<void>
+  updateVisits(changes: { id: string; patch: VisitPatch }[]): Promise<void>
+  deleteVisits(ids: string[]): Promise<void>
+  updateRepair(id: string, patch: RepairPatch): Promise<void>
+  // upsert by repair number; anything not in `rows` is marked "not in latest export" (never deleted)
+  importRepairs(rows: ImportedFields[], current: RepairJob[]): Promise<ImportSummary>
+  addRepair(r: RepairJob): Promise<void>
+  deleteRepair(id: string): Promise<void> // also removes its booked days
+  markRepairWeek(personId: string, monday: string): Promise<void>
+  saveRoute(route: number, name: string): Promise<void>
+  deleteRoute(route: number): Promise<void>
+}
+
+export const newId = () =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+      const r = (Math.random() * 16) | 0
+      return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
+    })

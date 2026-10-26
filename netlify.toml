@@ -1,0 +1,7 @@
+# Netlify settings for the repair scheduler (read automatically when the site is connected to GitHub).
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
