@@ -5,7 +5,7 @@ import { isDone } from '../lib/calc'
 import { DEFAULT_ROUTES } from '../lib/routes'
 import type { CrewCell, CrewJob, Group, ImportedFields, Person, RepairJob, Visit } from '../types'
 import { DEMO_CSV } from './demoSeed'
-import { newId, type Backend, type Data, type RowEvent } from './types'
+import { newId, withRoute, type Backend, type Data, type RowEvent } from './types'
 
 // Demo mode: runs with no database (used when VITE_SUPABASE_URL is not set).
 // Everything is kept in this browser only, with made-up mechanics, so the app can be tried safely.
@@ -13,7 +13,7 @@ import { newId, type Backend, type Data, type RowEvent } from './types'
 const KEY = 'repair-scheduler-demo-v2' // v2: two-person crews
 
 const fromImport = (r: ImportedFields, now: string): RepairJob => ({
-  ...r, id: newId(), in_latest_import: true, manual: false, last_import_at: now, priority: false, parts_ready: null, owner: null, hidden: false, notes: null,
+  ...r, id: newId(), in_latest_import: true, manual: false, last_import_at: now, priority: false, parts_ready: null, owner: null, route_override: null, export_route: r.route, hidden: false, notes: null,
 })
 
 function seed(): Data {
@@ -84,7 +84,7 @@ export function demoBackend(): Backend {
 
   return {
     kind: 'demo',
-    async load() { return structuredClone(data) },
+    async load() { const d = structuredClone(data); return { ...d, repairs: d.repairs.map(withRoute) } },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     async addVisits(v) { data.visits.push(...structuredClone(v)); return done() },
     async updateVisits(changes) {
@@ -114,8 +114,10 @@ export function demoBackend(): Backend {
       return done()
     },
     async deleteRoute(route) { data.routes = data.routes.filter(r => r.route !== route); return done() },
-    async addRepair(r) { data.repairs.push(structuredClone(r)); return done() },
+    async addRepair(r) { const { export_route, ...row } = structuredClone(r); data.repairs.push({ ...row, route: export_route } as typeof r); return done() },
     async deleteRepair(id) { data.repairs = data.repairs.filter(r => r.id !== id); data.visits = data.visits.filter(v => v.repair_id !== id); return done() },
+    async loadPlaces() { return {} },
+    async savePlace() { /* demo: remembered in this browser only */ },
     async markRepairWeek(personId, monday) {
       data.crewCells.push({ id: newId(), person_id: personId, week_start: monday, kind: 'repair', job_id: null })
       return done()

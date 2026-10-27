@@ -194,8 +194,17 @@ export function updateVisit(id: string, after: VisitPatch) {
 
 export async function updateRepair(id: string, patch: RepairPatch) {
   touch(id)
-  set({ repairs: state.repairs.map(r => (r.id === id ? { ...r, ...patch } : r)) })
-  await guarded(() => backend.updateRepair(id, patch))
+  set({ repairs: state.repairs.map(r => {
+    if (r.id !== id) return r
+    const next = { ...r, ...patch }
+    if ('route' in patch) next.export_route = patch.route ?? null // editing a hand-added repair's own route
+    next.route = next.route_override ?? next.export_route
+    return next
+  }) })
+  // only the stored route goes to the database (route = the repair's own route, route_override = your pick)
+  const { export_route: _e, ...rest } = patch
+  const toSave = 'route' in patch ? rest : (({ route: _r, ...x }) => x)(rest)
+  await guarded(() => backend.updateRepair(id, toSave))
 }
 
 // A repair added by hand. Returns an error message, or null when saved.
@@ -226,6 +235,9 @@ export async function markRepairWeek(personId: string, monday: string) {
   await guarded(() => backend.markRepairWeek(personId, monday))
   await load()
 }
+
+export const loadPlaces = () => backend.loadPlaces().catch(() => ({}))
+export const savePlace = (key: string, lat: number, lng: number) => backend.savePlace(key, lat, lng).catch(() => undefined)
 
 export async function saveRoute(route: number, name: string) {
   set({ routes: [...state.routes.filter(r => r.route !== route), { route, name: name.trim() }].sort((a, b) => a.route - b.route) })

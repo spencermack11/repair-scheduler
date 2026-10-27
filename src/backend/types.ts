@@ -37,8 +37,15 @@ export interface Backend {
   deleteRepair(id: string): Promise<void> // also removes its booked days
   markRepairWeek(personId: string, monday: string): Promise<void>
   saveRoute(route: number, name: string): Promise<void>
+  // Saved city locations for the map, shared with the elevator scheduler's map (key 'st paul|MN')
+  loadPlaces(): Promise<Record<string, { lat: number; lng: number }>>
+  savePlace(key: string, lat: number, lng: number): Promise<void>
   deleteRoute(route: number): Promise<void>
 }
+
+// Rows as stored: route = the export's route. In the app: route = your pick if you made one, else the export's.
+export const withRoute = <T extends { route: number | null; route_override?: number | null }>(r: T) =>
+  ({ ...r, route_override: r.route_override ?? null, export_route: r.route, route: r.route_override ?? r.route })
 
 export const newId = () =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto

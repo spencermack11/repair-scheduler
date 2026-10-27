@@ -5,6 +5,7 @@ import { useDerived } from '../derived'
 import { useStore } from '../store'
 import { Flags, HotButton, HoursBar, ReadyPill, RepDot } from './bits'
 import type { RepairJob } from '../types'
+import { normTown } from '../lib/importer'
 
 // The list of repairs waiting to be put on the schedule. Drag a card onto a mechanic's day.
 
@@ -28,7 +29,7 @@ function readFilter(): QueueFilter { try { return { ...DEFAULT, ...JSON.parse(lo
 
 export function matchesSearch(r: RepairJob, q: string, routeName?: string | null) {
   if (!q) return true
-  const hay = `${routeName ?? ''} ${r.repair_number} ${r.customer_number ?? ''} ${r.building} ${r.unit ?? ''} ${r.work_type} ${r.quote ?? ''} ${r.town ?? ''} ${r.sales_rep ?? ''} ${r.route ?? ''}`.toLowerCase()
+  const hay = `${routeName ?? ''} ${r.repair_number} ${r.customer_number ?? ''} ${r.building} ${r.unit ?? ''} ${r.work_type} ${r.quote ?? ''} ${r.town ?? ''} ${r.town ? normTown(r.town) + ' ' + normTown(r.town).replace(/\bSAINT\b/gi, 'ST') : ''} ${r.sales_rep ?? ''} ${r.route ?? ''}`.toLowerCase()
   return q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w))
 }
 
@@ -75,7 +76,7 @@ export default function Queue({ onOpen, armed, onArm, onNew }: { onOpen: (id: st
 
   const groups = useMemo(() => {
     if (f.group === 'none') return [{ key: '', items: list }]
-    const keyOf = (r: RepairJob) => (f.group === 'route' ? (r.route !== null ? `${routeLabel(r.route)}${routeName(r.route) ? ` (${r.route})` : ''}` : 'No route') : f.group === 'town' ? `${r.town ?? 'No town'}${r.state ? ', ' + r.state : ''}` : r.sales_rep ?? 'No rep')
+    const keyOf = (r: RepairJob) => (f.group === 'route' ? (r.route !== null ? `${routeLabel(r.route)}${routeName(r.route) ? ` (${r.route})` : ''}` : 'No route') : f.group === 'town' ? `${r.town ? normTown(r.town) : 'No town'}${r.state ? ', ' + r.state : ''}` : r.sales_rep ?? 'No rep')
     const m = new Map<string, RepairJob[]>()
     for (const r of list) { const k = keyOf(r); let a = m.get(k); if (!a) m.set(k, (a = [])); a.push(r) }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([key, items]) => ({ key, items }))

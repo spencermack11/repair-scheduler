@@ -4,6 +4,7 @@ import WeekGrid, { type RowsMode } from './components/WeekGrid'
 import JobDrawer from './components/JobDrawer'
 import RepairsTable from './components/RepairsTable'
 import RouteRepairs from './components/RouteRepairs'
+import RepairMap from './components/RepairMap'
 import Summary from './components/Summary'
 import ImportDialog from './components/ImportDialog'
 import PrintWeek from './components/PrintWeek'
@@ -15,7 +16,7 @@ import { addDays, mondayOf, weekLabel } from './lib/dates'
 import { fmtHrs, fmtMoney, round, visitValue } from './lib/calc'
 import { dismissError, inPreview, isDemo, load, notify, redo, subscribe, undo, useStore } from './store'
 
-type View = 'schedule' | 'routes' | 'repairs' | 'summary'
+type View = 'schedule' | 'routes' | 'map' | 'repairs' | 'summary'
 
 export default function App() {
   const loaded = useStore(s => s.loaded)
@@ -64,7 +65,7 @@ function Shell() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const tabs: { k: View; t: string }[] = [{ k: 'schedule', t: 'Schedule' }, { k: 'routes', t: 'Route repairs' }, { k: 'repairs', t: 'All repairs' }, { k: 'summary', t: 'Summary' }]
+  const tabs: { k: View; t: string }[] = [{ k: 'schedule', t: 'Schedule' }, { k: 'routes', t: 'Route repairs' }, { k: 'map', t: 'Map' }, { k: 'repairs', t: 'All repairs' }, { k: 'summary', t: 'Summary' }]
 
   return (
     <>
@@ -124,6 +125,7 @@ function Shell() {
             </div>
           )
         )}
+        {view === 'map' && <RepairMap onOpen={id => openJob(id)} />}
         {view === 'routes' && <RouteRepairs onOpen={id => openJob(id)} />}
         {view === 'repairs' && <RepairsTable onOpen={id => openJob(id)} onNew={() => setForm({})} />}
         {view === 'summary' && <Summary onGoToWeek={goToWeek} />}

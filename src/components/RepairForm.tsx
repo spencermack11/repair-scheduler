@@ -4,6 +4,7 @@ import { round } from '../lib/calc'
 import { today } from '../lib/dates'
 import { useDerived } from '../derived'
 import { addRepair, updateRepair, useStore } from '../store'
+import { normTown } from '../lib/importer'
 import { Modal } from './bits'
 import type { RepairJob } from '../types'
 
@@ -35,7 +36,7 @@ export default function RepairForm({ editId, onClose, onSaved }: { editId?: stri
     customer_number: cur?.customer_number ?? '',
     town: cur?.town ?? '',
     state: cur?.state ?? 'MN',
-    route: cur?.route?.toString() ?? '',
+    route: (cur ? cur.export_route : null)?.toString() ?? '',
     sales_rep: cur?.sales_rep ?? '',
     req_date: cur?.req_date ?? today(),
     amount: cur ? String(cur.amount) : '',
@@ -60,7 +61,7 @@ export default function RepairForm({ editId, onClose, onSaved }: { editId?: stri
     const fields = {
       repair_number: f.repair_number.trim() || nextManualNumber(repairs),
       building: up(f.building), unit: nil(up(f.unit)), work_type: up(f.work_type), quote: nil(f.quote),
-      customer_number: nil(f.customer_number), town: nil(up(f.town)), state: nil(up(f.state)), route: routeNum,
+      customer_number: nil(f.customer_number), town: nil(normTown(up(f.town))), state: nil(up(f.state)), route: routeNum,
       sales_rep: nil(f.sales_rep), req_date: f.req_date || null,
       amount: num(f.amount), est_hours: num(f.est_hours), act_hours: num(f.act_hours),
       parts_ready: f.ready, stage_rs: f.ready ? 'Ready' : 'Pending', stage_mc: f.mc_done ? 'Complete' : 'Pending',
@@ -76,7 +77,7 @@ export default function RepairForm({ editId, onClose, onSaved }: { editId?: stri
       setBusy(false); onSaved(cur.id); return
     }
     const r: RepairJob = {
-      id: newId(), ...fields, days_inactive: null, stage_sc: 'Pending', stage_cc: 'Pending', stage_ac: 'Pending',
+      id: newId(), ...fields, export_route: fields.route, route_override: null, days_inactive: null, stage_sc: 'Pending', stage_cc: 'Pending', stage_ac: 'Pending',
       in_latest_import: true, manual: true, last_import_at: null, priority: false, hidden: false,
     }
     const err = await addRepair(r)
@@ -169,4 +170,3 @@ export default function RepairForm({ editId, onClose, onSaved }: { editId?: stri
       </form>
     </Modal>
   )
-}

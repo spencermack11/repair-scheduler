@@ -3,7 +3,7 @@ import { DEFAULT_MANAGERS } from '../lib/colors'
 import { addDays, mondayOf, today } from '../lib/dates'
 import { DEFAULT_ROUTES } from '../lib/routes'
 import type { CrewCell, CrewJob, Group, ImportedFields, Manager, Person, RepairJob, RouteName, Visit } from '../types'
-import type { Backend, Data, ImportSummary } from './types'
+import { withRoute, type Backend, type Data, type ImportSummary } from './types'
 
 // The live backend: the same Supabase project as the elevator scheduler.
 // Reads people, crews, account manager colors and the crew grid from the elevator tables;
@@ -14,7 +14,7 @@ const CREW_WEEKS_AHEAD = 52
 
 const friendly = (e: { message: string; code?: string }) => {
   if (e.code === '42P01' || /relation .*repair_/.test(e.message)) return 'The repair tables are not set up yet. Run migration_repairs.sql in Supabase, then reload this page.'
-  if (e.code === '42703' || /column .*(manual|parts_ready|owner)/.test(e.message)) return `This needs a database update. Run ${/owner/.test(e.message) ? 'migration_owner.sql' : 'migration_ready.sql'} in Supabase, then reload this page.`
+  if (e.code === '42703' || /column .*(manual|parts_ready|owner|route_override)/.test(e.message)) return `This needs a database update. Run ${/route_override/.test(e.message) ? 'migration_route_override.sql' : /owner/.test(e.message) ? 'migration_owner.sql' : 'migration_ready.sql'} in Supabase, then reload this page.`
   if (e.code === '23505' || /duplicate key/.test(e.message)) return 'A repair with that repair number already exists.'
   if (/fetch/i.test(e.message)) return 'Could not reach the database. Check your internet connection and try again.'
   return e.message
@@ -41,7 +41,7 @@ const chunks = <T,>(list: T[], n: number) => Array.from({ length: Math.ceil(list
 
 const num = (v: unknown) => (v === null || v === undefined ? 0 : Number(v))
 // numeric columns arrive as strings; columns added by later migrations may be missing
-const normRepair = (r: RepairJob): RepairJob => ({ ...r, manual: !!r.manual, parts_ready: r.parts_ready ?? null, owner: r.owner ?? null, amount: num(r.amount), est_hours: num(r.est_hours), act_hours: num(r.act_hours) })
+const normRepair = (r: RepairJob): RepairJob => withRoute({ ...r, manual: !!r.manual, parts_ready: r.parts_ready ?? null, owner: r.owner ?? null, amount: num(r.amount), est_hours: num(r.est_hours), act_hours: num(r.act_hours) })
 const normVisit = (v: Visit): Visit => ({ id: v.id, repair_id: v.repair_id, person_id: v.person_id, day: v.day, hours: num(v.hours), sort: v.sort, note: v.note })
 
 export function supabaseBackend(url: string, key: string): Backend {
@@ -132,11 +132,21 @@ export function supabaseBackend(url: string, key: string): Backend {
     },
 
     async addRepair(r) {
-      check(await db.from('repair_jobs').insert(r))
+      // store the real route, and leave out route_override when unused (works before migration_route_override.sql)
+      const { export_route, route_override, ...row } = r
+      check(await db.from('repair_jobs').insert({ ...row, route: export_route, ...(route_override !== null ? { route_override } : {}) }))
     },
     async deleteRepair(id) {
       check(await db.from('repair_visits').delete().eq('repair_id', id))
       check(await db.from('repair_jobs').delete().eq('id', id))
+    },
+    async loadPlaces() {
+      const { data, error } = await db.from('place_cache').select('key,lat,lng')
+      if (error) return {} // the table is optional: lookups are still remembered in this browser
+      return Object.fromEntries((data as { key: string; lat: number; lng: number }[]).map(r => [r.key, { lat: Number(r.lat), lng: Number(r.lng) }]))
+    },
+    async savePlace(key, lat, lng) {
+      await db.from('place_cache').upsert({ key, lat, lng }).then(() => undefined, () => undefined)
     },
     async markRepairWeek(personId, monday) {
       check(await db.from('assignments').insert({ person_id: personId, week_start: monday, kind: 'repair', job_id: null, solo: false }))

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { scopeMaybeCut, ROUTE_MAX_HOURS, autoOwner, billingOf, ageOf, fmtHrs, fmtMoney2, isDone, ownerOf, round } from '../lib/calc'
+import { scopeMaybeCut, ROUTE_MAX_HOURS, billingOf, ageOf, fmtHrs, fmtMoney2, isDone, ownerOf, round } from '../lib/calc'
 import { dayName, mdy, monD, mondayOf } from '../lib/dates'
 import { spread, spreadPair } from '../lib/plan'
 import { useDerived } from '../derived'
@@ -95,7 +95,7 @@ function Body({ r, focusVisit, onClose, onGoToWeek, onEdit }: { r: RepairJob; fo
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
           {field('Town', `${r.town ?? ''}${r.state ? ', ' + r.state : ''}`)}
-          {field('Route', r.route !== null && (d.routeName(r.route) ? <span>{d.routeName(r.route)} <span className="text-stone-500">({r.route})</span></span> : r.route))}
+          {field('Route', r.route !== null && <span title={r.route_override !== null ? `Given by a scheduler. Export: ${r.export_route ?? 'no route'}` : undefined}>{d.routeName(r.route) ?? `Route ${r.route}`} <span className="text-stone-500">({r.route}{r.route_override !== null ? ', changed' : ''})</span></span>)}
           {field('Sales rep', r.sales_rep && <span className="flex items-center gap-1.5"><RepDot rep={r.sales_rep} />{r.sales_rep}</span>)}
           {field('Booked (req.)', r.req_date && `${mdy(r.req_date)} · ${age}d ago`)}
           {field('Amount', r.amount === 0 ? 'Full maintenance ($0)' : <span>{fmtMoney2(r.amount)}{billingOf(r) === 'tm' && <span className="text-stone-500"> · T&amp;M</span>}</span>)}
@@ -214,25 +214,33 @@ function NoteBox({ value, onSave }: { value: string | null; onSave: (n: string |
   )
 }
 
-// Who does this repair: the route mechanic, or the repair crews (the to-schedule list). Schedulers can move it.
+// Who does this repair: a route mechanic, or the repair crews (the to-schedule list). Schedulers can give it to any
+// route mechanic, including one other than the export's route, or a repair with no route at all.
 function OwnerBar({ r }: { r: RepairJob }) {
   const d = useDerived()
+  const routes = useStore(s => s.routes)
   const owner = ownerOf(r)
-  const auto = r.owner === null
   const mech = d.routeName(r.route) ?? (r.route !== null ? `route ${r.route}` : null)
-  const why = auto ? (owner === 'route' ? `${ROUTE_MAX_HOURS}h or less on a route` : r.route === null ? 'no route' : `more than ${ROUTE_MAX_HOURS}h`) : 'moved by a scheduler'
-  const to = owner === 'route' ? 'crew' : 'route'
+  const moved = r.owner !== null || r.route_override !== null
+  const why = r.route_override !== null
+    ? (r.export_route === null ? 'given by a scheduler; no route in the export' : `given by a scheduler; export says ${d.routeLabel(r.export_route)}`)
+    : r.owner !== null ? 'moved by a scheduler'
+      : owner === 'route' ? `${ROUTE_MAX_HOURS}h or less on a route` : r.route === null ? 'no route in the export' : `more than ${ROUTE_MAX_HOURS}h`
+  const options = [...routes].filter(x => x.name.trim()).sort((a, b) => a.name.localeCompare(b.name))
+  const giveTo = (n: number) => void updateRepair(r.id, { owner: 'route', route_override: n === r.export_route ? null : n })
   return (
-    <section className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded border border-stone-200 px-3 py-2 text-sm">
+    <section className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-stone-200 px-3 py-2 text-sm">
       <span>{owner === 'route' ? <>Route repair for <b>{mech}</b></> : <>Crew repair</>}</span>
       <span className="text-xs text-stone-500">({why})</span>
-      <span className="ml-auto flex gap-2">
-        {!auto && r.owner !== autoOwner(r) && <button className="text-xs text-stone-500 underline-offset-2 hover:underline" onClick={() => void updateRepair(r.id, { owner: null })}>Back to automatic</button>}
-        {(to === 'crew' || r.route !== null) && (
-          <button className="btn py-0.5 text-xs font-medium" onClick={() => void updateRepair(r.id, { owner: to })}>
-            {to === 'crew' ? 'Move to crew list' : `Give to ${mech}`}
-          </button>
-        )}
+      <span className="ml-auto flex flex-wrap items-center gap-2">
+        {moved && <button className="text-xs text-stone-500 underline-offset-2 hover:underline" onClick={() => void updateRepair(r.id, { owner: null, route_override: null })} title="Undo any moves: go back to the export's route and the 8h rule">Back to automatic</button>}
+        <select aria-label={owner === 'route' ? 'Change route mechanic' : 'Give to a route mechanic'} value=""
+          onChange={e => { if (e.target.value) giveTo(Number(e.target.value)) }}
+          className="rounded border border-stone-300 bg-white px-1.5 py-0.5 text-xs font-medium">
+          <option value="">{owner === 'route' ? 'Change mechanic…' : 'Give to route mechanic…'}</option>
+          {options.map(x => <option key={x.route} value={x.route} disabled={owner === 'route' && x.route === r.route}>{x.name} ({x.route}){x.route === r.export_route ? ' · export route' : ''}</option>)}
+        </select>
+        {owner === 'route' && <button className="btn py-0.5 text-xs font-medium" onClick={() => void updateRepair(r.id, { owner: 'crew', route_override: null })}>Move to crew list</button>}
       </span>
     </section>
   )

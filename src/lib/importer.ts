@@ -62,11 +62,23 @@ export function splitRepairName(raw: string) {
   return { building, unit, work_type: squash(work), quote }
 }
 
+// One spelling per town: "ST PAUL" and "ST. PAUL" become "SAINT PAUL" (the export uses both), likewise STE -> SAINTE,
+// MT -> MOUNT, FT -> FORT. Whole words only.
+export function normTown(t: string): string {
+  // write the full word in the same capitals as the abbreviation: ST -> SAINT, St -> Saint, st -> saint
+  const like = (m: string, word: string) => (m === m.toUpperCase() ? word.toUpperCase() : m[0] === m[0].toUpperCase() ? word[0].toUpperCase() + word.slice(1) : word)
+  return t.replace(/\s+/g, ' ').trim()
+    .replace(/\bST\.?(?=\s)/gi, m => like(m, 'saint'))
+    .replace(/\bSTE\.?(?=\s)/gi, m => like(m, 'sainte'))
+    .replace(/\bMT\.?(?=\s)/gi, m => like(m, 'mount'))
+    .replace(/\bFT\.?(?=\s)/gi, m => like(m, 'fort'))
+}
+
 // "INVER GROVE HEIGHTS MN" -> town + state
 export function splitTown(raw: string) {
   const t = squash(raw)
   const m = t.match(/^(.*?)[\s,]+([A-Z]{2})$/)
-  return m ? { town: m[1], state: m[2] } : { town: t || null, state: null }
+  return m ? { town: normTown(m[1]), state: m[2] } : { town: t ? normTown(t) : null, state: null }
 }
 
 // "RS: Ready; MC: Complete; SC: Complete; CC: Pending; AC: Pending" -> each stage's word
