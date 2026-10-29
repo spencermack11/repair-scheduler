@@ -5,7 +5,8 @@ import { dragged, endDrag, readDrop, startDrag } from '../lib/drag'
 import { nextWorkday, spread, spreadPair, weekColumns } from '../lib/plan'
 import { newId } from '../backend/types'
 import { useDerived } from '../derived'
-import { apply, getState, isDemo, markRepairWeek, notify, useStore } from '../store'
+import { apply, getState, isDemo, markRepairWeek, notify, setSettings, useStore } from '../store'
+import { withPair } from '../lib/crews'
 import { repColors } from './bits'
 import type { CrewCell, Person, Visit } from '../types'
 
@@ -155,7 +156,8 @@ export default function WeekGrid({ monday, rowsMode, onOpen, armed, onArm }: {
                 return (
                   <Row key={p.id}>
                     <div className="sticky left-0 z-10 flex min-w-0 flex-col justify-center gap-0.5 border-b border-r border-stone-300 bg-white px-3 py-1.5">
-                      <div className="truncate text-sm font-medium">{p.name}</div>
+                      <div className="truncate text-sm font-medium" title={p.name}>{p.name}</div>
+                      <MateSelect personId={p.id} />
                       <div className="flex items-center gap-1.5">
                         <CrewBadge crew={crew} personId={p.id} monday={monday} name={p.name} />
                         <span className={`ml-auto text-xs tabular-nums ${weekUsed > cap ? 'font-semibold text-red-700' : 'text-stone-500'}`} title="Hours booked this week / a full week">{round(weekUsed)}/{cap}h</span>
@@ -278,3 +280,22 @@ function Chip({ v, onOpen }: { v: Visit; onOpen: (repairId: string, visitId?: st
 }
 
 const firstName = (n: string | undefined) => (n ?? 'This mechanic').trim().split(/\s+/)[0]
+
+// "w/ Dustin": this mechanic's crewmate, who gets half of every repair dropped on them. Change it if the
+// crew grid's order doesn't match who actually works together.
+function MateSelect({ personId }: { personId: string }) {
+  const { partners, partnerOf } = useDerived()
+  const people = useStore(s => s.people)
+  const overrides = useStore(s => s.settings.partners)
+  const mate = partnerOf(personId)
+  const others = [...people].filter(x => x.id !== personId).sort((a, b) => a.name.localeCompare(b.name))
+  return (
+    <select value={mate?.id ?? ''} aria-label="Crewmate"
+      title={mate ? `Crewmate: ${mate.name}. Repairs dropped on either one are split between them. Change if needed.` : 'No crewmate: repairs stay on this person. Pick one to split repairs.'}
+      onChange={e => setSettings({ partners: withPair(overrides, partners, personId, e.target.value || null) })}
+      className={`-ml-1 w-fit max-w-full truncate rounded border border-transparent bg-transparent px-0.5 text-[11px] hover:border-stone-300 ${mate ? 'text-stone-500' : 'text-amber-700'}`}>
+      <option value="">no crewmate</option>
+      {others.map(x => <option key={x.id} value={x.id}>w/ {x.name.split(' ')[0]}{others.some(o => o.id !== x.id && o.name.split(' ')[0] === x.name.split(' ')[0]) ? ' ' + (x.name.split(' ')[1] ?? '') : ''}</option>)}
+    </select>
+  )
+}

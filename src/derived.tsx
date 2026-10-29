@@ -3,6 +3,7 @@ import { indexVisits, progressOf, type Progress } from './lib/calc'
 import { repMatcher } from './lib/colors'
 import { mondayOf, today } from './lib/dates'
 import { routeNamer } from './lib/routes'
+import { computePartners } from './lib/crews'
 import { useStore } from './store'
 import type { CrewCell, CrewJob, Manager, Person, RepairJob, Visit } from './types'
 
@@ -19,7 +20,8 @@ export interface Derived {
   routeName: (route: number | null | undefined) => string | null // the route's mechanic, if named
   routeLabel: (route: number | null | undefined) => string // name, else "Route 305", else "No route"
   crewWeek: (personId: string, monday: string) => CrewCell | undefined
-  partnerOf: (personId: string) => Person | null // the other person in a two-person crew
+  partnerOf: (personId: string) => Person | null // crewmate: paired in order within a crew section, or set by hand
+  partners: Map<string, Person>
   crewJobById: Map<string, CrewJob>
 }
 
@@ -33,16 +35,14 @@ export function DerivedProvider({ children }: { children: ReactNode }) {
   const crewCells = useStore(s => s.crewCells)
   const crewJobs = useStore(s => s.crewJobs)
   const routes = useStore(s => s.routes)
+  const partnerOverrides = useStore(s => s.settings.partners)
   const todayStr = today()
 
   const value = useMemo<Derived>(() => {
     const { byRepair, byCell } = indexVisits(visits)
     const progress = new Map(repairs.map(r => [r.id, progressOf(r, byRepair.get(r.id), todayStr)]))
     const namer = routeNamer(routes)
-    const byGroup = new Map<string, Person[]>()
-    for (const p of people) { let a = byGroup.get(p.group_id); if (!a) byGroup.set(p.group_id, (a = [])); a.push(p) }
-    const partner = new Map<string, Person>()
-    for (const members of byGroup.values()) if (members.length === 2) { partner.set(members[0].id, members[1]); partner.set(members[1].id, members[0]) }
+    const partner = computePartners(people, partnerOverrides, crewCells)
     const crew = new Map(crewCells.map(c => [`${c.person_id}|${c.week_start}`, c]))
     return {
       todayStr, thisMonday: mondayOf(todayStr),
@@ -54,9 +54,10 @@ export function DerivedProvider({ children }: { children: ReactNode }) {
       routeLabel: namer.labelOf,
       crewWeek: (pid, mon) => crew.get(`${pid}|${mon}`),
       partnerOf: pid => partner.get(pid) ?? null,
+      partners: partner,
       crewJobById: new Map(crewJobs.map(j => [j.id, j])),
     }
-  }, [repairs, visits, people, managers, crewCells, crewJobs, routes, todayStr])
+  }, [repairs, visits, people, managers, crewCells, crewJobs, routes, partnerOverrides, todayStr])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

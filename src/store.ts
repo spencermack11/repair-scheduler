@@ -23,10 +23,11 @@ export interface Settings {
   oneDayMax: number // a repair this size or smaller lands on the dropped day in full
   agingDays: number // amber after this many days since requisition, red after twice as many
   inactiveDays: number // flag repairs idle this long
+  partners: Record<string, string> // crewmates you set by hand: personId -> partnerId ('' = no crewmate)
 }
 const SETTINGS_KEY = 'repair-scheduler-settings-v2'
 const OLD_SETTINGS_KEY = 'repair-scheduler-settings' // 8h Mon–Fri days; only the flag settings carry over
-const DEFAULT_SETTINGS: Settings = { dayHours: 10, workDays: 4, oneDayMax: 16, agingDays: 60, inactiveDays: 30 }
+const DEFAULT_SETTINGS: Settings = { dayHours: 10, workDays: 4, oneDayMax: 16, agingDays: 60, inactiveDays: 30, partners: {} }
 function readSettings(): Settings {
   try {
     const saved = localStorage.getItem(SETTINGS_KEY)
