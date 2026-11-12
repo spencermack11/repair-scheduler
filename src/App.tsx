@@ -8,6 +8,7 @@ import RepairMap from './components/RepairMap'
 import Summary from './components/Summary'
 import ImportDialog from './components/ImportDialog'
 import PrintWeek from './components/PrintWeek'
+import AutoSchedule from './components/AutoSchedule'
 import SettingsDialog from './components/SettingsDialog'
 import RepairForm from './components/RepairForm'
 import MechanicView from './components/MechanicView'
@@ -42,7 +43,7 @@ function Shell() {
   const [rowsMode, setRowsMode] = useState<RowsMode>(() => { try { return (localStorage.getItem('repair-scheduler-rows') as RowsMode) || 'repair' } catch { return 'repair' } })
   const [open, setOpen] = useState<{ id: string; visit?: string } | null>(null)
   const [armed, setArmed] = useState<string | null>(null)
-  const [dialog, setDialog] = useState<'import' | 'settings' | 'print' | null>(null)
+  const [dialog, setDialog] = useState<'import' | 'settings' | 'print' | 'auto' | null>(null)
   const [form, setForm] = useState<{ editId?: string } | null>(null) // new or edit repair
   const [queueOpen, setQueueOpen] = useState(true)
 
@@ -96,6 +97,7 @@ function Shell() {
                 <button onClick={() => setRows('repair')} className={`btn rounded-r-none ${rowsMode === 'repair' ? 'bg-stone-900 text-white hover:bg-stone-800' : ''}`} title="Only people on a Repair week, or with repairs booked">Repair week</button>
                 <button onClick={() => setRows('all')} className={`btn -ml-px rounded-l-none ${rowsMode === 'all' ? 'bg-stone-900 text-white hover:bg-stone-800' : ''}`} title="Every mechanic">Everyone</button>
               </div>
+              <button className="btn font-medium" onClick={() => setDialog('auto')} title="Fill the open days of everyone on a Repair week: hot first, then oldest, keeping each crew in one area. Shows the plan before booking.">✨ Auto schedule</button>
               <button className="btn md:hidden" onClick={() => setQueueOpen(v => !v)}>{queueOpen ? 'Hide list' : 'Show list'}</button>
             </>
           )}
@@ -138,6 +140,7 @@ function Shell() {
       {dialog === 'import' && <ImportDialog onClose={() => setDialog(null)} />}
       {dialog === 'settings' && <SettingsDialog onClose={() => setDialog(null)} />}
       {dialog === 'print' && <PrintWeek monday={monday} onClose={() => setDialog(null)} />}
+      {dialog === 'auto' && <AutoSchedule monday={monday} onClose={() => setDialog(null)} />}
     </>
   )
 }

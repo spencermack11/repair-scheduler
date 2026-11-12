@@ -7,6 +7,7 @@ import { useDerived } from '../derived'
 import { inPreview, loadPlaces, savePlace, useStore } from '../store'
 import type { RepairJob } from '../types'
 import { normTown } from '../lib/importer'
+import { geocode, placeKey, readLocal, titleCase, writeLocal, type LatLng } from '../lib/places'
 
 // Map: where the open repairs are, one bubble per town (the number is how many repairs).
 // Same map as the elevator scheduler's Report: Leaflet + OpenStreetMap, towns looked up once with OpenStreetMap's
@@ -31,33 +32,26 @@ function loadLeaflet(): Promise<any> {
   return w.__leafletLoading as Promise<any>
 }
 
-type LatLng = { lat: number; lng: number }
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string))
-// Same key as the elevator scheduler, so both apps share looked-up towns.
-const placeKey = (city: string, st: string) => `${normTown(city).toLowerCase()}|${st}`
-const title = (s: string) => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase())
-
-function readLocal(): Record<string, LatLng> { try { return JSON.parse(localStorage.getItem('placeCache') ?? '{}') } catch { return {} } }
-function writeLocal(c: Record<string, LatLng>) { try { localStorage.setItem('placeCache', JSON.stringify(c)) } catch { /* private window */ } }
-async function geocode(city: string, st: string): Promise<LatLng | null> {
-  const q = encodeURIComponent(`${city}, ${st}, USA`)
-  const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=${q}`, { headers: { Accept: 'application/json' } })
-  if (!res.ok) throw new Error('lookup failed')
-  const rows = (await res.json()) as { lat: string; lon: string }[]
-  return rows.length ? { lat: parseFloat(rows[0].lat), lng: parseFloat(rows[0].lon) } : null
-}
+const title = titleCase
 
 type Who = 'all' | 'crew' | 'route'
 type When = 'any' | 'week' | 'unscheduled'
-type ColorBy = 'rep' | 'ready' | 'owner' | 'type'
+type ColorBy = 'rep' | 'route' | 'ready' | 'owner' | 'type'
 interface Place { key: string; city: string; st: string; items: RepairJob[] }
 
 const READY_COLOR = { yes: '#059669', no: '#d97706' }
 const OWNER_COLOR = { crew: '#2563eb', route: '#7c3aed' }
 const TYPE_COLOR: Record<Billing, string> = { quoted: '#0f766e', tm: '#ca8a04', fm: '#64748b' }
+// One color per route mechanic. Routes keep their color whatever the filters (it follows the route list's order).
+const ROUTE_PALETTE = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#9a6324', '#469990', '#800000',
+  '#bfef45', '#000075', '#fabed4', '#808000', '#ffd8b1', '#dcbeff', '#aaffc3', '#ffe119', '#a9a9a9', '#1d4ed8', '#be185d', '#065f46',
+  '#7c2d12', '#4c1d95', '#0e7490', '#b45309', '#166534', '#9f1239', '#334155', '#a3e635']
+const NO_ROUTE_COLOR = '#ffffff'
 
 export default function RepairMap({ onOpen }: { onOpen: (id: string) => void }) {
   const repairs = useStore(s => s.repairs)
+  const routeList = useStore(s => s.routes)
   const d = useDerived()
   const [who, setWho] = useState<Who>('all')
   const [when, setWhen] = useState<When>('any')
@@ -98,20 +92,30 @@ export default function RepairMap({ onOpen }: { onOpen: (id: string) => void }) 
   }, [shown])
 
   // what color a repair gets, and the legend for it
+  const routeColor = useMemo(() => {
+    const all = [...new Set([...repairs.map(r => r.route), ...routeList.map(x => x.route)].filter((x): x is number => x !== null))].sort((a, b) => a - b)
+    return new Map(all.map((n, i) => [n, ROUTE_PALETTE[i % ROUTE_PALETTE.length]]))
+  }, [repairs, routeList])
   const colorOf = (r: RepairJob): string => {
     if (colorBy === 'ready') return isReady(r) ? READY_COLOR.yes : READY_COLOR.no
     if (colorBy === 'owner') return OWNER_COLOR[ownerOf(r)]
     if (colorBy === 'type') return TYPE_COLOR[billingOf(r)]
+    if (colorBy === 'route') return r.route === null ? NO_ROUTE_COLOR : routeColor.get(r.route) ?? NO_ROUTE_COLOR
     return d.repOf(r.sales_rep)?.color ?? NO_REP_COLOR
   }
   const legend = useMemo(() => {
     if (colorBy === 'ready') return [{ name: 'Ready', color: READY_COLOR.yes }, { name: 'Not ready', color: READY_COLOR.no }]
     if (colorBy === 'owner') return [{ name: 'Crew repairs', color: OWNER_COLOR.crew }, { name: 'Route repairs', color: OWNER_COLOR.route }]
     if (colorBy === 'type') return (['quoted', 'tm', 'fm'] as const).map(k => ({ name: BILLING_LABEL[k], color: TYPE_COLOR[k] }))
+    if (colorBy === 'route') {
+      const used = [...new Set(shown.map(r => r.route))].sort((a, b) => (a ?? 1e9) - (b ?? 1e9))
+      return used.map(n => ({ name: n === null ? 'No route' : d.routeName(n) ? `${d.routeName(n)} (${n})` : `Route ${n}`, color: n === null ? NO_ROUTE_COLOR : routeColor.get(n) ?? NO_ROUTE_COLOR }))
+    }
     const seen = new Map<string, string>()
     for (const r of shown) { const m = d.repOf(r.sales_rep); seen.set(m?.name ?? 'No rep', m?.color ?? NO_REP_COLOR) }
     return [...seen].map(([name, color]) => ({ name, color })).sort((a, b) => a.name.localeCompare(b.name))
-  }, [colorBy, shown, d])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colorBy, shown, d, routeColor])
 
   // ---- where each town is ----
   const [coords, setCoords] = useState<Record<string, LatLng | null>>({})
@@ -295,6 +299,7 @@ export default function RepairMap({ onOpen }: { onOpen: (id: string) => void }) 
         <label className="ml-auto flex items-center gap-1.5 text-xs text-stone-600">Color by
           <select value={colorBy} onChange={e => pickColor(e.target.value as ColorBy)} className={sel}>
             <option value="rep">Sales rep</option>
+            <option value="route">Route mechanic</option>
             <option value="ready">Ready / not ready</option>
             <option value="owner">Crew / route</option>
             <option value="type">Type</option>
