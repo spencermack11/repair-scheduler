@@ -9,8 +9,8 @@ import { apply, inPreview, loadPlaces, notify, savePlace, useStore } from '../st
 import { Modal } from './bits'
 
 // "Auto schedule": fills the open days of everyone on a Repair week with repairs from the to-schedule list.
-// Hot repairs first, then the oldest, keeping each crew's week in one area. Shows the plan first; "Book it" puts it
-// on the schedule in one step (Undo takes the whole thing back).
+// Hot repairs first, then the oldest, keeping each crew's week in one area. Anything already booked stays put and
+// the plan is built around it. Shows the plan first; "Book it" puts it on the schedule in one step (Undo takes it back).
 
 const firstName = (n: string | undefined) => (n ?? '').trim().split(/\s+/)[0]
 
@@ -26,7 +26,8 @@ export default function AutoSchedule({ monday, onClose }: { monday: string; onCl
   const [skip, setSkip] = useState<Set<string>>(new Set())
 
   // the days to fill: this week's work days, from today on
-  const days = useMemo(() => weekColumns(monday, workDays, () => false).map(c => c.day).filter(day => day >= d.todayStr), [monday, workDays, d.todayStr])
+  const weekDays = useMemo(() => weekColumns(monday, workDays, () => false).map(c => c.day), [monday, workDays])
+  const days = useMemo(() => weekDays.filter(day => day >= d.todayStr), [weekDays, d.todayStr])
 
   // the crews on a Repair week: crewmates together when both are on Repair, otherwise on their own
   const crews = useMemo(() => {
@@ -38,19 +39,33 @@ export default function AutoSchedule({ monday, onClose }: { monday: string; onCl
       const mate = d.partnerOf(p.id)
       const ids = mate && onRepair(mate.id) && !seen.has(mate.id) ? [p.id, mate.id] : [p.id]
       ids.forEach(id => seen.add(id))
-      out.push({ ids, name: ids.map(id => firstName(d.personById.get(id)?.name)).join(' & ') })
+      const booked: PlanCrew['booked'] = []
+      for (const day of weekDays) for (const id of ids) for (const v of d.byCell.get(cellKey(id, day)) ?? []) {
+        const r = d.repairById.get(v.repair_id)
+        booked.push({ day, place: r?.town && r.state ? placeKey(r.town, r.state) : null })
+      }
+      out.push({ ids, name: ids.map(id => firstName(d.personById.get(id)?.name)).join(' & '), booked })
     }
     return out
-  }, [people, d, monday])
+  }, [people, d, monday, weekDays])
   const crewKey = (c: PlanCrew) => c.ids.join('+')
   const used = (id: string, day: string) => cellHours(d.byCell.get(cellKey(id, day)))
   const freeOf = (c: PlanCrew) => round(days.reduce((s, day) => s + Math.max(0, Math.min(...c.ids.map(id => dayHours - used(id, day)))), 0) * c.ids.length)
 
-  // what can go on: crew repairs with hours left and nothing booked from today on (those are already planned)
+  // Which crew (if any) a started repair belongs to: everyone booked on it from today on is in that one crew.
+  // A repair booked on someone else (not on a Repair week, or split over several crews) is left alone.
+  const startedBy = (id: string): string | null | undefined => {
+    const ahead = (d.byRepair.get(id) ?? []).filter(v => v.day >= d.todayStr)
+    if (!ahead.length) return undefined // not started: anyone may take it
+    const c = crews.find(c => ahead.every(v => c.ids.includes(v.person_id)))
+    return c ? crewKey(c) : null
+  }
+  // what can go on: crew repairs with hours left; a repair already booked only goes on with the crew that has it
   const candidates = useMemo(() => repairs.filter(r => {
     const p = d.progress.get(r.id)!
-    return !isDone(r) && !r.hidden && r.in_latest_import && ownerOf(r) === 'crew' && p.left > 0 && !p.noEstimate && p.booked === 0 && (!readyOnly || isReady(r))
-  }), [repairs, d, readyOnly])
+    return !isDone(r) && !r.hidden && r.in_latest_import && ownerOf(r) === 'crew' && p.left > 0 && !p.noEstimate && (p.booked === 0 || startedBy(r.id)) && (!readyOnly || isReady(r))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [repairs, d, readyOnly, crews])
   const notReadyCount = useMemo(() => repairs.filter(r => {
     const p = d.progress.get(r.id)!
     return !isDone(r) && !r.hidden && r.in_latest_import && ownerOf(r) === 'crew' && p.left > 0 && !p.noEstimate && p.booked === 0 && !isReady(r)
@@ -103,7 +118,7 @@ export default function AutoSchedule({ monday, onClose }: { monday: string; onCl
   const plans = useMemo(() => {
     const jobs: PlanJob[] = candidates.map(r => ({
       id: r.id, hours: d.progress.get(r.id)!.left, hot: r.priority, age: ageOf(r, d.todayStr) ?? 0,
-      place: r.town && r.state ? placeKey(r.town, r.state) : null,
+      place: r.town && r.state ? placeKey(r.town, r.state) : null, onlyCrew: startedBy(r.id) ?? undefined,
     }))
     return autoPlan({ crews: chosen, jobs, days, dayHours, usedOf: used, sortOf: (id, day) => d.byCell.get(cellKey(id, day))?.length ?? 0, coords, focus })
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -122,7 +137,7 @@ export default function AutoSchedule({ monday, onClose }: { monday: string; onCl
   return (
     <Modal title={`Auto schedule · week of ${monD(monday)}`} onClose={onClose} wide>
       <div className="space-y-3 text-sm">
-        <p className="text-stone-600">Fills the open days of everyone on a Repair week. 🔥 Hot repairs go first, then the oldest, and each crew's week stays in one area. Nothing is booked until you click <b>Book it</b>, and Undo takes it all back.</p>
+        <p className="text-stone-600">Fills the open days of everyone on a Repair week. What's already booked stays where it is, and each crew's new repairs are picked near it. 🔥 Hot repairs go first, then the oldest. Nothing is booked until you click <b>Book it</b>, and Undo takes it all back.</p>
 
         {!days.length ? <p className="rounded bg-amber-50 p-3 text-amber-900">This week has no work days left to fill.</p>
           : !crews.length ? <p className="rounded bg-amber-50 p-3 text-amber-900">Nobody is on a Repair week this week. Mark someone's Repair week on the schedule ("+ Repair week" under their name) and try again.</p>
@@ -182,20 +197,29 @@ function CrewCard({ plan, days }: { plan: ReturnType<typeof autoPlan>[number]; d
         <span className="text-xs tabular-nums text-stone-600">{fmtHrs(plan.planned)} of {fmtHrs(plan.free)} open{plan.crew.ids.length === 2 ? ' (crew hours)' : ''}</span>
         {towns.length > 0 && <span className="min-w-0 truncate text-xs text-stone-600" title={towns.join(', ')}>{towns.join(' · ')}{far > 0 ? ` · within ${far} mi` : ''}</span>}
       </div>
-      {!plan.jobs.length ? <p className="px-3 py-2 text-stone-500">Nothing to add: {plan.free > 0 ? 'no repairs left that fit.' : 'the week is full.'}</p> : (
+      {!plan.jobs.length && <p className="border-b border-stone-200 px-3 py-2 text-stone-500">Nothing to add: {plan.free > 0 ? 'no repairs left that fit.' : 'the week is full.'}</p>}
+      {(plan.jobs.length > 0 || days.some(day => d.byCell.get(cellKey(first, day))?.length)) && (
         <div className="grid gap-px bg-stone-200" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>
           {days.map(day => {
             const vs = plan.visits.filter(v => v.day === day && v.person_id === first)
             return (
               <div key={day} className="min-w-0 bg-white p-1.5">
                 <div className="mb-1 text-xs font-medium text-stone-600">{dayName(day)} {md(day)}</div>
-                {(() => { const had = Math.max(...plan.crew.ids.map(id => cellHours(d.byCell.get(cellKey(id, day))))); return had > 0 ? <div className="mb-1 text-[11px] text-stone-500">{fmtHrs(had)} already booked</div> : null })()}
+                {(d.byCell.get(cellKey(first, day)) ?? []).map(v => {
+                  const r = d.repairById.get(v.repair_id)
+                  return (
+                    <div key={v.id} className="mb-1 rounded border border-dashed border-stone-300 px-1.5 py-1 text-xs text-stone-500" title="Already booked: stays as it is">
+                      <div className="flex gap-1"><span className="min-w-0 flex-1 truncate">{r?.priority && '🔥 '}{r?.building ?? 'Repair'}</span><span className="shrink-0 tabular-nums">{round(v.hours)}h</span></div>
+                      <div className="truncate">{r?.town ? titleCase(r.town) : 'No town'} · booked</div>
+                    </div>
+                  )
+                })}
                 {vs.map(v => {
                   const r = d.repairById.get(v.repair_id)
                   const j = plan.jobs.find(x => x.id === v.repair_id)
                   const age = r ? ageOf(r, d.todayStr) : null
                   return (
-                    <div key={v.id} className="mb-1 rounded bg-stone-50 px-1.5 py-1 text-xs ring-1 ring-stone-200" title={r ? `${r.building}\n${scopeTip(r)}\n${r.town ?? ''}${age !== null ? `\n${age} days old` : ''}${j?.partial ? '\nPart of a bigger repair: the rest stays on the to-schedule list.' : ''}` : ''}>
+                    <div key={v.id} className="mb-1 rounded bg-emerald-50 px-1.5 py-1 text-xs ring-1 ring-emerald-300" title={r ? `${r.building}\n${scopeTip(r)}\n${r.town ?? ''}${age !== null ? `\n${age} days old` : ''}${j?.partial ? '\nPart of a bigger repair: the rest stays on the to-schedule list.' : ''}` : ''}>
                       <div className="flex gap-1"><span className="min-w-0 flex-1 truncate font-semibold">{r?.priority && '🔥 '}{r?.building}</span><span className="shrink-0 tabular-nums">{round(v.hours)}h{plan.crew.ids.length === 2 ? ' ea' : ''}</span></div>
                       <div className="truncate text-stone-600">{r?.town ? titleCase(r.town) : 'No town'}{age !== null ? ` · ${age}d old` : ''}{j?.partial ? ' · part' : ''}</div>
                     </div>
