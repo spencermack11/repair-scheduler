@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { DEFAULT_MANAGERS } from '../lib/colors'
 import { addDays, mondayOf, today } from '../lib/dates'
 import { DEFAULT_ROUTES } from '../lib/routes'
-import type { CrewCell, CrewJob, Group, ImportedFields, Manager, Person, RepairJob, RouteName, Visit } from '../types'
+import type { CrewCell, CrewJob, Group, ImportedFields, Manager, Person, RepairJob, RouteName, Visit, DayOff } from '../types'
 import { withRoute, type Backend, type Data, type ImportSummary } from './types'
 
 // The live backend: the same Supabase project as the elevator scheduler.
@@ -53,7 +53,7 @@ export function supabaseBackend(url: string, key: string): Backend {
       const mon = mondayOf(today())
       const from = addDays(mon, -7 * CREW_WEEKS_BACK)
       const to = addDays(mon, 7 * CREW_WEEKS_AHEAD)
-      const [groups, people, managersRes, crewCells, crewJobs, repairs, visits, routesRes] = await Promise.all([
+      const [groups, people, managersRes, crewCells, crewJobs, repairs, visits, routesRes, offRes] = await Promise.all([
         db.from('crew_groups').select('id,name,sort').order('sort').then(r => check<Group[]>(r)),
         db.from('people').select('id,name,group_id,sort').eq('active', true).order('sort').then(r => check<Person[]>(r)),
         db.from('account_managers').select('name,color,sort').order('sort'),
@@ -62,12 +62,14 @@ export function supabaseBackend(url: string, key: string): Backend {
         fetchAll<RepairJob>(db, 'repair_jobs', '*', 'repair_number'),
         fetchAll<Visit>(db, 'repair_visits', 'id,repair_id,person_id,day,hours,sort,note', 'day'),
         db.from('repair_routes').select('route,name').order('route'),
+        db.from('repair_days_off').select('id,person_id,day,note').gte('day', from),
       ])
       const managers = managersRes.error ? DEFAULT_MANAGERS : (managersRes.data as Manager[])
       // until migration_routes.sql has been run, use the built-in list
       const routes = routesRes.error ? DEFAULT_ROUTES : (routesRes.data as RouteName[])
       return {
         groups, people, managers, crewCells, crewJobs, routes,
+        daysOff: offRes.error ? [] : (offRes.data as DayOff[]), // until migration_days_off.sql has been run
         // numeric columns arrive as strings
         repairs: repairs.map(normRepair),
         visits: visits.map(normVisit),
@@ -87,7 +89,7 @@ export function supabaseBackend(url: string, key: string): Backend {
           else onChange({ table, type: p.eventType, row: normVisit(p.new as unknown as Visit) })
         })
       }
-      for (const table of ['people', 'crew_groups', 'assignments', 'account_managers', 'repair_routes']) {
+      for (const table of ['people', 'crew_groups', 'assignments', 'account_managers', 'repair_routes', 'repair_days_off']) {
         channel.on('postgres_changes', { event: '*', schema: 'public', table }, ping)
       }
       channel.subscribe()
@@ -140,6 +142,12 @@ export function supabaseBackend(url: string, key: string): Backend {
       check(await db.from('repair_visits').delete().eq('repair_id', id))
       check(await db.from('repair_jobs').delete().eq('id', id))
     },
+    async addDayOff(d) {
+      const r = await db.from('repair_days_off').upsert(d, { onConflict: 'person_id,day' })
+      if (r.error?.code === '42P01' || /repair_days_off/.test(r.error?.message ?? '')) throw new Error('Vacation days can\'t be saved yet. Run migration_days_off.sql in Supabase, then reload this page.')
+      check(r)
+    },
+    async deleteDayOff(id) { check(await db.from('repair_days_off').delete().eq('id', id)) },
     async loadPlaces() {
       const { data, error } = await db.from('place_cache').select('key,lat,lng')
       if (error) return {} // the table is optional: lookups are still remembered in this browser

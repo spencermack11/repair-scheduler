@@ -49,7 +49,8 @@ export default function AutoSchedule({ monday, onClose }: { monday: string; onCl
     return out
   }, [people, d, monday, weekDays])
   const crewKey = (c: PlanCrew) => c.ids.join('+')
-  const used = (id: string, day: string) => cellHours(d.byCell.get(cellKey(id, day)))
+  // a vacation day counts as full, so nothing new goes on it
+  const used = (id: string, day: string) => (d.isOff(id, day) ? dayHours : cellHours(d.byCell.get(cellKey(id, day))))
   const freeOf = (c: PlanCrew) => round(days.reduce((s, day) => s + Math.max(0, Math.min(...c.ids.map(id => dayHours - used(id, day)))), 0) * c.ids.length)
 
   // Which crew (if any) a started repair belongs to: everyone booked on it from today on is in that one crew.
@@ -198,14 +199,15 @@ function CrewCard({ plan, days }: { plan: ReturnType<typeof autoPlan>[number]; d
         {towns.length > 0 && <span className="min-w-0 truncate text-xs text-stone-600" title={towns.join(', ')}>{towns.join(' · ')}{far > 0 ? ` · within ${far} mi` : ''}</span>}
       </div>
       {!plan.jobs.length && <p className="border-b border-stone-200 px-3 py-2 text-stone-500">Nothing to add: {plan.free > 0 ? 'no repairs left that fit.' : 'the week is full.'}</p>}
-      {(plan.jobs.length > 0 || days.some(day => d.byCell.get(cellKey(first, day))?.length)) && (
+      {(plan.jobs.length > 0 || days.some(day => plan.crew.ids.some(id => d.byCell.get(cellKey(id, day))?.length) || plan.crew.ids.some(id => d.isOff(id, day)))) && (
         <div className="grid gap-px bg-stone-200" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>
           {days.map(day => {
             const vs = plan.visits.filter(v => v.day === day && v.person_id === first)
             return (
               <div key={day} className="min-w-0 bg-white p-1.5">
                 <div className="mb-1 text-xs font-medium text-stone-600">{dayName(day)} {md(day)}</div>
-                {(d.byCell.get(cellKey(first, day)) ?? []).map(v => {
+                {plan.crew.ids.filter(id => d.isOff(id, day)).map(id => <div key={id} className="mb-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-900">🌴 {firstName(d.personById.get(id)?.name)} on vacation</div>)}
+                {plan.crew.ids.flatMap(id => d.byCell.get(cellKey(id, day)) ?? []).filter((v, k, all) => all.findIndex(x => x.repair_id === v.repair_id) === k).map(v => {
                   const r = d.repairById.get(v.repair_id)
                   return (
                     <div key={v.id} className="mb-1 rounded border border-dashed border-stone-300 px-1.5 py-1 text-xs text-stone-500" title="Already booked: stays as it is">

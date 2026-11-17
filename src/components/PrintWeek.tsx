@@ -67,6 +67,7 @@ export default function PrintWeek({ monday, onClose }: { monday: string; onClose
                       const list = d.byCell.get(cellKey(p.id, day)) ?? []
                       return (
                         <td key={day} className="border border-stone-400 px-1.5 py-1 align-top">
+                          {d.isOff(p.id, day) && <div className="font-semibold">Vacation</div>}
                           {list.map(v => {
                             const r = d.repairById.get(v.repair_id)
                             return <div key={v.id} className="mb-0.5 leading-tight"><b>{r?.building}</b> <span className="text-stone-600">{round(v.hours)}h · {r?.town}</span></div>
@@ -94,6 +95,7 @@ export default function PrintWeek({ monday, onClose }: { monday: string; onClose
               </div>
               {days.map(day => {
                 const list = d.byCell.get(cellKey(p.id, day)) ?? []
+                if (!list.length && d.isOff(p.id, day)) return <h2 key={day} className="mt-3 text-sm font-bold">{dayName(day)} {md(day)} <span className="font-normal">· Vacation</span></h2>
                 if (!list.length) return null
                 return (
                   <div key={day} className="mt-3 break-inside-avoid">

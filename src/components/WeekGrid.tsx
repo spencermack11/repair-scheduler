@@ -5,7 +5,7 @@ import { dragged, endDrag, readDrop, startDrag } from '../lib/drag'
 import { nextWorkday, spread, spreadPair, weekColumns } from '../lib/plan'
 import { newId } from '../backend/types'
 import { useDerived } from '../derived'
-import { apply, getState, isDemo, markRepairWeek, notify, setSettings, useStore } from '../store'
+import { apply, getState, isDemo, markRepairWeek, notify, setSettings, toggleDayOff, useStore } from '../store'
 import { withPair } from '../lib/crews'
 import { repColors } from './bits'
 import type { CrewCell, Person, Visit } from '../types'
@@ -63,8 +63,10 @@ export default function WeekGrid({ monday, rowsMode, onOpen, armed, onArm }: {
     if (!job || !p) return
     const wanted = p.left > 0 ? p.left : 4
     const me = d.personById.get(personId)
+    if (d.isOff(personId, day)) { notify(`${firstName(me?.name)} is on vacation ${dayName(day)} ${md(day)}. Nothing was booked.`); return }
     const mate = d.partnerOf(personId)
-    const mateAway = !!mate && ['vacation', 'out'].includes(d.crewWeek(mate.id, mondayOf(day))?.kind ?? '')
+    const mateOffToday = !!mate && d.isOff(mate.id, day)
+    const mateAway = !!mate && (mateOffToday || ['vacation', 'out'].includes(d.crewWeek(mate.id, mondayOf(day))?.kind ?? ''))
     const crew = mate && !mateAway ? [personId, mate.id] : [personId]
     const share = wanted / crew.length
     const usedOf = (pid: string) => cellHours(d.byCell.get(cellKey(pid, day)))
@@ -75,7 +77,8 @@ export default function WeekGrid({ monday, rowsMode, onOpen, armed, onArm }: {
     void apply({ add, remove: [], update: [] })
     const names = crew.map(pid => firstName(d.personById.get(pid)?.name)).join(' & ')
     const over = crew.filter(pid => usedOf(pid) + each > dayHours).map(pid => firstName(d.personById.get(pid)?.name))
-    if (mate && mateAway) notify(`${firstName(mate.name)} is ${d.crewWeek(mate.id, mondayOf(day))?.kind === 'vacation' ? 'on vacation' : 'out'} that week, so all of it went to ${firstName(me?.name)}.`)
+    if (mate && mateOffToday) notify(`${firstName(mate.name)} is on vacation ${dayName(day)}, so all of it went to ${firstName(me?.name)}.`)
+    else if (mate && mateAway) notify(`${firstName(mate.name)} is ${d.crewWeek(mate.id, mondayOf(day))?.kind === 'vacation' ? 'on vacation' : 'out'} that week, so all of it went to ${firstName(me?.name)}.`)
     else if (over.length) notify(`${over.join(' & ')} now ${over.length > 1 ? 'have' : 'has'} more than ${dayHours}h on ${dayName(day)} ${md(day)}.`)
     else if (crew.length > 1) notify(`Split with ${firstName(mate?.name)}: ${fmtHrs(each)} each.`)
     const rest = round(wanted - each * crew.length)
@@ -91,8 +94,8 @@ export default function WeekGrid({ monday, rowsMode, onOpen, armed, onArm }: {
   const doSpread = () => {
     if (!offer) return
     const vs = offer.personIds.length === 2
-      ? spreadPair({ repairId: offer.repairId, personIds: [offer.personIds[0], offer.personIds[1]], start: offer.from, hours: offer.hours, perDay: dayHours, workDays, byCell: d.byCell })
-      : spread({ repairId: offer.repairId, personId: offer.personIds[0], start: offer.from, hours: offer.hours, perDay: dayHours, workDays, byCell: d.byCell })
+      ? spreadPair({ repairId: offer.repairId, personIds: [offer.personIds[0], offer.personIds[1]], start: offer.from, hours: offer.hours, perDay: dayHours, workDays, byCell: d.byCell, isOff: d.isOff })
+      : spread({ repairId: offer.repairId, personId: offer.personIds[0], start: offer.from, hours: offer.hours, perDay: dayHours, workDays, byCell: d.byCell, isOff: d.isOff })
     void apply({ add: vs, remove: [], update: [] })
     if (vs.length) notify(`Booked ${fmtHrs(vs.reduce((s, v) => s + v.hours, 0))} for ${offer.name}, ${vs[0].day === vs[vs.length - 1].day ? `on ${monD(vs[0].day)}` : `${monD(vs[0].day)} to ${monD(vs[vs.length - 1].day)}`}.`)
     setOffer(null)
@@ -105,6 +108,7 @@ export default function WeekGrid({ monday, rowsMode, onOpen, armed, onArm }: {
     endDrag()
     if (!what) return
     if (what.type === 'repair') placeRepair(what.id, personId, day)
+    else if (d.isOff(personId, day)) notify(`${firstName(d.personById.get(personId)?.name)} is on vacation ${dayName(day)} ${md(day)}. Clear the vacation day first to book them.`)
     else moveVisit(what.id, personId, day, e.altKey || e.ctrlKey || e.metaKey)
   }
   const onCellClick = (personId: string, day: string) => {
@@ -152,7 +156,7 @@ export default function WeekGrid({ monday, rowsMode, onOpen, armed, onArm }: {
               {s.members.map(p => {
                 const crew = d.crewWeek(p.id, monday)
                 const weekUsed = round(days.reduce((sum, day) => sum + cellHours(d.byCell.get(cellKey(p.id, day))), 0))
-                const cap = dayHours * workDays
+                const cap = dayHours * (workDays - days.filter(day => !offDay.has(day) && d.isOff(p.id, day)).length)
                 return (
                   <Row key={p.id}>
                     <div className="sticky left-0 z-10 flex min-w-0 flex-col justify-center gap-0.5 border-b border-r border-stone-300 bg-white px-3 py-1.5">
@@ -167,7 +171,8 @@ export default function WeekGrid({ monday, rowsMode, onOpen, armed, onArm }: {
                       const key = cellKey(p.id, day)
                       const list = d.byCell.get(key) ?? []
                       const used = cellHours(list)
-                      const blocked = crew?.kind === 'vacation' || crew?.kind === 'out'
+                      const vacationDay = d.isOff(p.id, day)
+                      const blocked = vacationDay || crew?.kind === 'vacation' || crew?.kind === 'out'
                       const onJob = crew?.kind === 'job'
                       return (
                         <div key={day}
@@ -175,10 +180,12 @@ export default function WeekGrid({ monday, rowsMode, onOpen, armed, onArm }: {
                           onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(o => (o === key ? null : o)) }}
                           onDrop={e => onDrop(e, p.id, day)}
                           onClick={() => onCellClick(p.id, day)}
-                          className={`relative flex min-h-[76px] min-w-0 flex-col gap-1 border-b border-r border-stone-300 p-1 ${over === key ? 'bg-sky-100 outline-2 -outline-offset-2 outline-sky-500' : day === d.todayStr ? 'bg-sky-50' : onJob || offDay.has(day) ? 'bg-stone-100' : 'bg-white'} ${armed ? 'cursor-copy hover:bg-sky-50' : ''}`}
+                          className={`group relative flex min-h-[76px] min-w-0 flex-col gap-1 border-b border-r border-stone-300 p-1 ${vacationDay ? 'bg-amber-50 ' : ''}${over === key ? 'bg-sky-100 outline-2 -outline-offset-2 outline-sky-500' : day === d.todayStr ? 'bg-sky-50' : onJob || offDay.has(day) ? 'bg-stone-100' : 'bg-white'} ${armed ? 'cursor-copy hover:bg-sky-50' : ''}`}
                           style={blocked && over !== key ? { backgroundImage: 'repeating-linear-gradient(135deg, rgba(0,0,0,.07) 0 6px, transparent 6px 12px)' } : undefined}>
+                          <DayOffToggle personId={p.id} day={day} off={vacationDay} booked={used} name={p.name} />
+                          {vacationDay && <div className="rounded bg-amber-100 px-1.5 py-1 text-xs font-medium text-amber-900">🌴 Vacation</div>}
                           {list.map(v => <Chip key={v.id} v={v} onOpen={onOpen} />)}
-                          <DayBar used={used} cap={dayHours} />
+                          <DayBar used={used} cap={vacationDay ? 0 : dayHours} />
                         </div>
                       )
                     })}
@@ -276,6 +283,23 @@ function Chip({ v, onOpen }: { v: Visit; onOpen: (repairId: string, visitId?: st
       <button onClick={remove} aria-label={mateVisit && mate ? `Remove, ${mate.name} takes the hours` : 'Remove from schedule'} title={mateVisit && mate ? `Take off this mechanic: the ${round(v.hours)}h move to ${mate.name}` : 'Remove from schedule (Undo brings it back)'}
         className="absolute -right-1.5 -top-1.5 hidden h-4 w-4 items-center justify-center rounded-full bg-stone-900 text-[10px] leading-none text-white group-hover:flex">×</button>
     </div>
+  )
+}
+
+// Mark a single vacation day (or clear it): a small button in the cell's corner, shown on hover (always when set).
+function DayOffToggle({ personId, day, off, booked, name }: { personId: string; day: string; off: boolean; booked: number; name: string }) {
+  const toggle = async (e: MouseEvent) => {
+    e.stopPropagation()
+    const now = await toggleDayOff(personId, day)
+    const who = firstName(name)
+    if (now) notify(booked > 0 ? `${who} is off ${dayName(day)} ${md(day)}, but still has ${fmtHrs(booked)} booked that day. Move those repairs to another day.` : `${who} is off ${dayName(day)} ${md(day)} (vacation).`)
+    else notify(`${who} is back on ${dayName(day)} ${md(day)}.`)
+  }
+  return (
+    <button onClick={toggle} title={off ? 'Clear the vacation day' : 'Mark a vacation day'} aria-label={off ? `Clear vacation day for ${name}` : `Vacation day for ${name}`}
+      className={`absolute z-[1] rounded px-1 text-[11px] leading-5 ${off ? 'right-1 top-1 text-amber-800 hover:bg-amber-200' : 'bottom-0.5 left-1 bg-white text-stone-500 opacity-0 ring-1 ring-stone-300 hover:text-stone-900 focus:opacity-100 group-hover:opacity-100'}`}>
+      {off ? '×' : '🌴 Off'}
+    </button>
   )
 }
 

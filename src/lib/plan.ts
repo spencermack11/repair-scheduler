@@ -25,13 +25,14 @@ export function spread(opts: {
   workDays: number
   byCell: Map<string, Visit[]>
   sortBase?: number
+  isOff?: (personId: string, day: string) => boolean // vacation days are skipped
 }): Visit[] {
   const out: Visit[] = []
   let left = round(opts.hours)
   let day = isWorkday(opts.start, opts.workDays) ? opts.start : nextWorkday(opts.start, opts.workDays)
   for (let i = 0; i < 30 && left > 0; i++) {
     const used = cellHours(opts.byCell.get(cellKey(opts.personId, day)))
-    const room = round(Math.min(24, opts.perDay - used))
+    const room = opts.isOff?.(opts.personId, day) ? 0 : round(Math.min(24, opts.perDay - used))
     if (room > 0) {
       const h = round(Math.min(room, left))
       out.push({ id: newId(), repair_id: opts.repairId, person_id: opts.personId, day, hours: h, sort: (opts.sortBase ?? 0) + i, note: null })
@@ -52,13 +53,15 @@ export function spreadPair(opts: {
   perDay: number
   workDays: number
   byCell: Map<string, Visit[]>
+  isOff?: (personId: string, day: string) => boolean // a day either one is off is skipped
 }): Visit[] {
   const out: Visit[] = []
   const [a, b] = opts.personIds
   let left = round(opts.hours)
   let day = isWorkday(opts.start, opts.workDays) ? opts.start : nextWorkday(opts.start, opts.workDays)
   for (let i = 0; i < 30 && left > 0; i++) {
-    const room = round(Math.min(24, opts.perDay - cellHours(opts.byCell.get(cellKey(a, day))), opts.perDay - cellHours(opts.byCell.get(cellKey(b, day)))))
+    const off = opts.isOff?.(a, day) || opts.isOff?.(b, day)
+    const room = off ? 0 : round(Math.min(24, opts.perDay - cellHours(opts.byCell.get(cellKey(a, day))), opts.perDay - cellHours(opts.byCell.get(cellKey(b, day)))))
     if (room > 0) {
       const each = round(Math.min(room, left / 2))
       for (const pid of [a, b]) out.push({ id: newId(), repair_id: opts.repairId, person_id: pid, day, hours: each, sort: 100 + i, note: null })

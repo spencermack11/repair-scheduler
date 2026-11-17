@@ -66,7 +66,7 @@ function seed(): Data {
     }
   }
   repairs.filter(x => /pending|parts/i.test(x.stage_rs ?? '')).slice(0, 3).forEach(x => { x.priority = true })
-  return { groups, people, managers: DEFAULT_MANAGERS, crewCells, crewJobs, repairs, visits, routes: structuredClone(DEFAULT_ROUTES) }
+  return { groups, people, managers: DEFAULT_MANAGERS, crewCells, crewJobs, repairs, visits, routes: structuredClone(DEFAULT_ROUTES), daysOff: [] }
 }
 
 export function demoBackend(): Backend {
@@ -76,6 +76,7 @@ export function demoBackend(): Backend {
     data = saved ? JSON.parse(saved) : seed()
   } catch { data = seed() }
   for (const r of data.repairs) { if (r.parts_ready === undefined) r.parts_ready = null; if (r.owner === undefined) r.owner = null }
+  if (!data.daysOff) data.daysOff = []
   if (!data.routes) data.routes = structuredClone(DEFAULT_ROUTES) // demo saved before route names existed
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(data)) } catch { /* storage off: keep it in memory */ } }
   save()
@@ -116,6 +117,8 @@ export function demoBackend(): Backend {
     async deleteRoute(route) { data.routes = data.routes.filter(r => r.route !== route); return done() },
     async addRepair(r) { const { export_route, ...row } = structuredClone(r); data.repairs.push({ ...row, route: export_route } as typeof r); return done() },
     async deleteRepair(id) { data.repairs = data.repairs.filter(r => r.id !== id); data.visits = data.visits.filter(v => v.repair_id !== id); return done() },
+    async addDayOff(x) { data.daysOff = [...data.daysOff.filter(o => !(o.person_id === x.person_id && o.day === x.day)), structuredClone(x)]; return done() },
+    async deleteDayOff(id) { data.daysOff = data.daysOff.filter(o => o.id !== id); return done() },
     async loadPlaces() { return {} },
     async savePlace() { /* demo: remembered in this browser only */ },
     async markRepairWeek(personId, monday) {

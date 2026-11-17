@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import { pickBackend } from './backend'
 import type { Data, ImportSummary, RepairPatch, RowEvent, VisitPatch } from './backend/types'
-import type { ImportedFields, RepairJob, Visit } from './types'
+import type { DayOff, ImportedFields, RepairJob, Visit } from './types'
+import { newId } from './backend/types'
 
 // One small store for the whole app (same idea as the elevator scheduler's zustand store, without the extra package).
 
@@ -52,7 +53,7 @@ export const isDemo = backend.kind === 'demo'
 export const inPreview = import.meta.env.VITE_PREVIEW === 'true'
 
 let state: State = {
-  groups: [], people: [], managers: [], crewCells: [], crewJobs: [], repairs: [], visits: [], routes: [],
+  groups: [], people: [], managers: [], crewCells: [], crewJobs: [], repairs: [], visits: [], routes: [], daysOff: [],
   loaded: false, error: null, notice: null, undoStack: [], redoStack: [], settings: readSettings(),
 }
 const listeners = new Set<() => void>()
@@ -107,7 +108,7 @@ export async function load() {
         groups: reuse(state.groups, d.groups, 'id'), people: reuse(state.people, d.people, 'id'),
         managers: reuse(state.managers, d.managers, 'name'), crewCells: reuse(state.crewCells, d.crewCells, 'id'),
         crewJobs: reuse(state.crewJobs, d.crewJobs, 'id'), repairs: reuse(state.repairs, d.repairs, 'id'),
-        visits: reuse(state.visits, d.visits, 'id'), routes: reuse(state.routes, d.routes, 'route'), loaded: true,
+        visits: reuse(state.visits, d.visits, 'id'), routes: reuse(state.routes, d.routes, 'route'), daysOff: reuse(state.daysOff, d.daysOff, 'id'), loaded: true,
       })
     } catch (e) {
       set({ error: (e as Error).message, loaded: true })
@@ -247,6 +248,22 @@ export async function saveRoute(route: number, name: string) {
 export async function deleteRoute(route: number) {
   set({ routes: state.routes.filter(r => r.route !== route) })
   await guarded(() => backend.deleteRoute(route))
+}
+
+// Mark one mechanic off (vacation) on one day, or clear it. Returns true when the day is now off.
+export async function toggleDayOff(personId: string, day: string): Promise<boolean> {
+  const cur = state.daysOff.find(o => o.person_id === personId && o.day === day)
+  if (cur) {
+    touch(cur.id)
+    set({ daysOff: state.daysOff.filter(o => o.id !== cur.id) })
+    await guarded(() => backend.deleteDayOff(cur.id))
+    return false
+  }
+  const row: DayOff = { id: newId(), person_id: personId, day, note: null }
+  touch(row.id)
+  set({ daysOff: [...state.daysOff, row] })
+  await guarded(() => backend.addDayOff(row))
+  return true
 }
 
 export function setSettings(patch: Partial<Settings>) {

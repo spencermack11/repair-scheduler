@@ -1,4 +1,4 @@
-import type { CrewCell, CrewJob, Group, ImportedFields, Manager, Person, RepairJob, RouteName, Visit } from '../types'
+import type { CrewCell, CrewJob, DayOff, Group, ImportedFields, Manager, Person, RepairJob, RouteName, Visit } from '../types'
 
 export interface Data {
   groups: Group[]
@@ -9,6 +9,7 @@ export interface Data {
   repairs: RepairJob[]
   visits: Visit[]
   routes: RouteName[]
+  daysOff: DayOff[] // single vacation days (empty until migration_days_off.sql has been run)
 }
 
 export type RowEvent =
@@ -41,6 +42,8 @@ export interface Backend {
   loadPlaces(): Promise<Record<string, { lat: number; lng: number }>>
   savePlace(key: string, lat: number, lng: number): Promise<void>
   deleteRoute(route: number): Promise<void>
+  addDayOff(d: DayOff): Promise<void>
+  deleteDayOff(id: string): Promise<void>
 }
 
 // Rows as stored: route = the export's route. In the app: route = your pick if you made one, else the export's.

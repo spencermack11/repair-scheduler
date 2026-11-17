@@ -23,6 +23,7 @@ export interface Derived {
   partnerOf: (personId: string) => Person | null // crewmate: paired in order within a crew section, or set by hand
   partners: Map<string, Person>
   crewJobById: Map<string, CrewJob>
+  isOff: (personId: string, day: string) => boolean // a single vacation day
 }
 
 const Ctx = createContext<Derived | null>(null)
@@ -35,6 +36,7 @@ export function DerivedProvider({ children }: { children: ReactNode }) {
   const crewCells = useStore(s => s.crewCells)
   const crewJobs = useStore(s => s.crewJobs)
   const routes = useStore(s => s.routes)
+  const daysOff = useStore(s => s.daysOff)
   const partnerOverrides = useStore(s => s.settings.partners)
   const todayStr = today()
 
@@ -43,6 +45,7 @@ export function DerivedProvider({ children }: { children: ReactNode }) {
     const progress = new Map(repairs.map(r => [r.id, progressOf(r, byRepair.get(r.id), todayStr)]))
     const namer = routeNamer(routes)
     const partner = computePartners(people, partnerOverrides, crewCells)
+    const off = new Set(daysOff.map(o => `${o.person_id}|${o.day}`))
     const crew = new Map(crewCells.map(c => [`${c.person_id}|${c.week_start}`, c]))
     return {
       todayStr, thisMonday: mondayOf(todayStr),
@@ -56,8 +59,9 @@ export function DerivedProvider({ children }: { children: ReactNode }) {
       partnerOf: pid => partner.get(pid) ?? null,
       partners: partner,
       crewJobById: new Map(crewJobs.map(j => [j.id, j])),
+      isOff: (pid, day) => off.has(`${pid}|${day}`),
     }
-  }, [repairs, visits, people, managers, crewCells, crewJobs, routes, partnerOverrides, todayStr])
+  }, [repairs, visits, people, managers, crewCells, crewJobs, routes, partnerOverrides, daysOff, todayStr])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

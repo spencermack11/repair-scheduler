@@ -21,11 +21,14 @@ export default function Summary({ onGoToWeek }: { onGoToWeek: (monday: string) =
   const weeks = useMemo(() => Array.from({ length: WEEKS }, (_, i) => {
     const mon = addDays(d.thisMonday, 7 * i)
     const end = addDays(mon, 6)
-    const repairPeople = people.filter(p => d.crewWeek(p.id, mon)?.kind === 'repair').length
+    const onRepair = people.filter(p => d.crewWeek(p.id, mon)?.kind === 'repair')
+    const repairPeople = onRepair.length
+    // single vacation days come off the capacity
+    const daysOff = onRepair.reduce((n, p) => n + Array.from({ length: workdays }, (_, k) => addDays(mon, k)).filter(day => d.isOff(p.id, day)).length, 0)
     const vs = visits.filter(v => v.day >= mon && v.day <= end)
     const booked = round(vs.reduce((s, v) => s + v.hours, 0))
     const value = vs.reduce((s, v) => s + visitValue(d.repairById.get(v.repair_id), v.hours), 0)
-    const cap = repairPeople * workdays * dayHours
+    const cap = (repairPeople * workdays - daysOff) * dayHours
     return { mon, repairPeople, cap, booked, value, jobs: new Set(vs.map(v => v.repair_id)).size, mechanics: new Set(vs.map(v => v.person_id)).size }
   }), [d, people, visits, dayHours, workdays])
 
@@ -111,7 +114,7 @@ export default function Summary({ onGoToWeek }: { onGoToWeek: (monday: string) =
               </tbody>
             </table>
           </div>
-          <p className="border-t border-stone-100 px-4 py-2 text-xs text-stone-500">Capacity counts people marked Repair on the crew grid × {workdays} days × {dayHours}h. Booked counts everyone, including people booked on other weeks.</p>
+          <p className="border-t border-stone-100 px-4 py-2 text-xs text-stone-500">Capacity counts people marked Repair on the crew grid × {workdays} days × {dayHours}h, less vacation days. Booked counts everyone, including people booked on other weeks.</p>
         </section>
 
         <div className="grid gap-6 lg:grid-cols-2">
